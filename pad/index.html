@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>コードパッド</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@700;900&family=Zen+Kaku+Gothic+New:wght@500;700&display=swap">
+<!-- コードパレットとは別の、6つのボタンだけの小さな楽器。音源はコードパレットのピアノ（../snd/piano.json）をそのまま使う -->
+<style>
+:root{ --bg:#EDF0F5; --surface:#FFFFFF; --ink:#1B2230; --muted:#677285; --line:#D3D9E3; --t:#3567D6; --s:#24946A; --d:#DA6A22;
+  --display:"Zen Maru Gothic","Hiragino Maru Gothic ProN",sans-serif; --body:"Zen Kaku Gothic New","Hiragino Sans","Noto Sans JP",sans-serif; color-scheme:light dark; }
+@media (prefers-color-scheme: dark){ :root{ --bg:#11151C; --surface:#1A202A; --ink:#E8ECF3; --muted:#8C97AA; --line:#2B3441; --t:#7EA4FF; --s:#5BCB97; --d:#FF9C5B; } }
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;overflow:hidden;overscroll-behavior:none;background:var(--bg)}
+html,body,body *{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}   /* 拡大・スクロール・長押しメニューを止める */
+body{color:var(--ink);font-family:var(--body);-webkit-tap-highlight-color:transparent;
+  padding:max(10px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))}
+.app{height:100%;max-width:520px;margin:0 auto;display:grid;grid-template-rows:auto minmax(0,1fr);gap:10px}
+.top{display:flex;align-items:baseline;justify-content:space-between;padding:0 4px}
+h1{font-family:var(--display);font-weight:900;font-size:1.05rem;margin:0}
+#st{font-size:.8rem;color:var(--muted)}
+.pads{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:repeat(3,minmax(0,1fr));gap:12px}
+.pad{--fn:var(--t);position:relative;border-radius:20px;border:2px solid color-mix(in srgb,var(--fn) 40%,var(--line));
+  background:color-mix(in srgb,var(--fn) 10%,var(--surface));display:flex;align-items:center;justify-content:center;
+  cursor:pointer;transition:transform .08s,background .08s;padding:0;color:inherit;font:inherit}
+.pad.S{--fn:var(--s)} .pad.D{--fn:var(--d)}
+.pad.on{transform:scale(.96);background:color-mix(in srgb,var(--fn) 32%,var(--surface));border-color:var(--fn)}
+.pad b{font-family:var(--display);font-weight:900;font-size:clamp(2.2rem,13vmin,4.2rem);letter-spacing:-.02em;line-height:1}
+.pad i{position:absolute;top:10px;left:14px;font-style:normal;font-family:var(--display);font-weight:900;font-size:.9rem;color:var(--fn)}
+@media (orientation:landscape) and (max-height:500px){ .pads{grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(2,minmax(0,1fr))} .app{max-width:none} }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="top"><h1>コードパッド</h1><span id="st">読み込み中……</span></div>
+  <div class="pads" id="pads"></div>
+</div>
+<script>
+// 鳴らし方：押した瞬間にピアノで和音を鳴らし、ピアノのように自然に減衰させる（指を離しても鳴り続ける）。
+// 次のコードを押すと前の和音はすっと消える。指で押さえ続ける必要がないので、歌の伴奏にそのまま使える
+const CHORDS=[ // [名前, 度数, 機能(T/S/D), 根音, 構成音(根音からの半音)]
+  ['C','I','T',0,[0,4,7]], ['Dm','IIm','S',2,[0,3,7]], ['Em','IIIm','T',4,[0,3,7]],
+  ['F','IV','S',5,[0,4,7]], ['G','V','D',7,[0,4,7]], ['Am','VIm','T',9,[0,3,7]] ];
+// 右手は G3〜G4 あたりに収まる転回形、左手は E2〜E♭3 の根音（コードパレットの標準の高さに近い）
+function voicing(root,iv){ const pcs=iv.map(x=>(root+x)%12), rh=[];
+  pcs.forEach(pc=>{ let m=55+((pc-55)%12+12)%12; rh.push(m); }); rh.sort((a,b)=>a-b);
+  const bass=40+((root-4)%12+12)%12; return [bass,...rh]; }
+
+let ctx=null, OUT=null, ZONES=null, last=[];
+function setupAudio(){
+  if(ctx) return;
+  ctx=new (window.AudioContext||window.webkitAudioContext)();
+  // 音割れ防止：少し下げてからリミッターを通す
+  const g=ctx.createGain(); g.gain.value=.55; const lim=ctx.createDynamicsCompressor();
+  lim.threshold.value=-6; lim.knee.value=6; lim.ratio.value=12; lim.attack.value=.003; lim.release.value=.2;
+  g.connect(lim); lim.connect(ctx.destination); OUT=g;
+}
+// iPhone：消音スイッチがオンでも鳴るように、再生用の音として扱ってもらう（対応している Safari のみ）
+try{ if(navigator.audioSession) navigator.audioSession.type='playback'; }catch(e){}
+function decode(ab){ return new Promise((res,rej)=>{ const p=ctx.decodeAudioData(ab,res,rej); if(p&&p.then) p.then(res,rej); }); }
+async function load(){
+  setupAudio();
+  const data=await (await fetch('../snd/piano.json')).json();
+  ZONES=data.filter(z=>z.hi>=38&&z.lo<=70);   // 使う音域だけ読み込む
+  await Promise.all(ZONES.map(async z=>{ const bin=atob(z.f), u=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) u[i]=bin.charCodeAt(i); z.buf=await decode(u.buffer); delete z.f; }));
+  document.getElementById('st').textContent='Key C';
+}
+// コードパレットの playZone と同じ考え方：音域に合う録音を選び、再生速度で音程を合わせる
+function note(m,t,vel){
+  let z=ZONES.find(z=>m>=z.lo&&m<=z.hi)||ZONES[0];
+  const s=ctx.createBufferSource(); s.buffer=z.buf; s.playbackRate.value=Math.pow(2,(100*m-(z.op-100*z.ct-z.ft))/1200);
+  const g=ctx.createGain(); g.gain.setValueAtTime(0,t); g.gain.linearRampToValueAtTime(vel,t+.004);
+  // 録音が終わる手前で静かに消す（「プツッ」と切れないように）
+  const end=t+z.buf.duration/s.playbackRate.value; g.gain.setValueAtTime(vel,Math.max(t+.01,end-.15)); g.gain.linearRampToValueAtTime(0,end-.004);
+  s.connect(g); g.connect(OUT); s.start(t); s.stop(end); return {s,g};
+}
+function play(c){
+  if(!ZONES) return;
+  if(ctx.state!=='running') ctx.resume();
+  const t=ctx.currentTime+.005;
+  last.forEach(v=>{ try{ v.g.gain.cancelScheduledValues(t); v.g.gain.setValueAtTime(v.g.gain.value,t); v.g.gain.setTargetAtTime(0,t,.08); v.s.stop(t+.6); }catch(e){} });
+  last=voicing(c[3],c[4]).map((m,i)=>note(m,t+(i?(i-1)*.012:0),i?.7:.8));   // 右手は少しだけずらして、手で弾いたように
+}
+// iPhone Safari：最初のタッチの中で音の出口を起こし、無音を1回鳴らすと以後ふつうに鳴る
+function unlock(){ setupAudio(); if(ctx.state!=='running') ctx.resume();
+  const b=ctx.createBuffer(1,1,22050), s=ctx.createBufferSource(); s.buffer=b; s.connect(ctx.destination); s.start(0); }
+
+const box=document.getElementById('pads');
+CHORDS.forEach(c=>{ const b=document.createElement('button'); b.className='pad '+c[2]; b.innerHTML=`<i>${c[1]}</i><b>${c[0]}</b>`;
+  b.addEventListener('pointerdown',e=>{ e.preventDefault(); unlock(); play(c); b.classList.add('on'); });
+  const off=()=>b.classList.remove('on'); ['pointerup','pointercancel','pointerleave'].forEach(k=>b.addEventListener(k,off));
+  box.appendChild(b); });
+document.addEventListener('touchend',unlock,{once:true});   // 古い iOS は touchend でしか起こせないことがある
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden&&ctx&&ctx.state!=='running') ctx.resume().catch(()=>{}); });
+document.addEventListener('contextmenu',e=>e.preventDefault());
+load().catch(e=>{ document.getElementById('st').textContent='音を読み込めませんでした'; console.warn(e); });
+</script>
+</body>
+</html>
