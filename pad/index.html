@@ -27,10 +27,10 @@ h1{font-family:var(--display);font-weight:900;font-size:1.05rem;margin:0}
 .pad{--fn:var(--t);position:relative;border-radius:20px;border:2px solid color-mix(in srgb,var(--fn) 40%,var(--line));
   background:color-mix(in srgb,var(--fn) 10%,var(--surface));display:flex;align-items:center;justify-content:center;
   cursor:pointer;transition:transform .08s,background .08s;padding:0;color:inherit;font:inherit}
-.pad.S{--fn:var(--s)} .pad.D{--fn:var(--d)}
+.pad.M{--fn:var(--d)}   /* メジャーはオレンジ、マイナーは青 */
 .pad.on{transform:scale(.96);background:color-mix(in srgb,var(--fn) 32%,var(--surface));border-color:var(--fn)}
 .pad b{font-family:var(--display);font-weight:900;font-size:clamp(2.2rem,13vmin,4.2rem);letter-spacing:-.02em;line-height:1}
-.pad i{position:absolute;top:10px;left:14px;font-style:normal;font-family:var(--display);font-weight:900;font-size:.9rem;color:var(--fn)}
+.pad i{position:absolute;top:10px;left:14px;font-style:normal;font-family:var(--display);font-weight:900;font-size:1rem;color:var(--fn)}
 @media (orientation:landscape) and (max-height:500px){ .pads{grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(2,minmax(0,1fr))} .app{max-width:none} }
 </style>
 </head>
@@ -41,9 +41,9 @@ h1{font-family:var(--display);font-weight:900;font-size:1.05rem;margin:0}
 </div>
 <script>
 // 鳴らし方：押している間だけ鳴り、指を離すと止まる。音はシンセの持続音（オルガン／パッドのように途中で減衰しない）
-const CHORDS=[ // [名前, 度数, 機能(T/S/D), 根音, 構成音(根音からの半音)]
-  ['C','I','T',0,[0,4,7]], ['Dm','IIm','S',2,[0,3,7]], ['Em','IIIm','T',4,[0,3,7]],
-  ['F','IV','S',5,[0,4,7]], ['G','V','D',7,[0,4,7]], ['Am','VIm','T',9,[0,3,7]] ];
+const CHORDS=[ // [名前, 度数, M=メジャー／m=マイナー, 根音, 構成音(根音からの半音)]
+  ['C','I','M',0,[0,4,7]], ['Dm','IIm','m',2,[0,3,7]], ['Em','IIIm','m',4,[0,3,7]],
+  ['F','IV','M',5,[0,4,7]], ['G','V','M',7,[0,4,7]], ['Am','VIm','m',9,[0,3,7]] ];
 // 右手は G3〜F♯4 に収まる転回形、左手は E2〜E♭3 の根音（コードパレットの標準の高さに近い）
 function voicing(root,iv){ const pcs=iv.map(x=>(root+x)%12), rh=[];
   pcs.forEach(pc=>{ let m=55+((pc-55)%12+12)%12; rh.push(m); }); rh.sort((a,b)=>a-b);
@@ -82,7 +82,7 @@ function unlock(){ setupAudio(); if(ctx.state!=='running') ctx.resume();
   const b=ctx.createBuffer(1,1,22050), s=ctx.createBufferSource(); s.buffer=b; s.connect(ctx.destination); s.start(0); }
 
 const box=document.getElementById('pads');
-CHORDS.forEach(c=>{ const b=document.createElement('button'); b.className='pad '+c[2]; b.innerHTML=`<i>${c[1]}</i><b>${c[0]}</b>`;
+CHORDS.forEach((c,n)=>{ const b=document.createElement('button'); b.className='pad '+c[2]; b.innerHTML=`<i>${c[0]}</i><b>${n+1}</b>`;   // 大きく番号、左上に小さくコード名
   const held=new Map();   // 指ごとに鳴らしている音（2本指で2つ押しても、それぞれ離した所で止まる）
   b.addEventListener('pointerdown',e=>{ e.preventDefault(); unlock(); try{ b.setPointerCapture(e.pointerId); }catch(_){}
     stopChord(held.get(e.pointerId)); held.set(e.pointerId,startChord(c)); b.classList.add('on'); });
